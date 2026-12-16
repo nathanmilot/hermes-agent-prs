@@ -70,6 +70,20 @@ export const prepareSlashSubmission = (display: string, tokens: ComposerToken[])
   display
 })
 
+/**
+ * Envelope for a submission that cannot go inline (busy turn, no session yet):
+ * display keeps the compact `[[ … ]]` label the user sees, text carries the
+ * FULLY EXPANDED payload. This is the busy-path complement to the mainline
+ * `send(submission.text, …)` fix: clearIn() wipes the token table before
+ * handleBusyInput actually sends, so any re-expansion there is a no-op and a
+ * collapsed paste would reach the agent as its literal label.
+ */
+export const busyQueueItem = (full: string, submissionTokens: ComposerToken[]): QueueItem => {
+  const submission = prepareSubmission(full, submissionTokens)
+
+  return queueItem(submission.text, submission.display)
+}
+
 export const shouldInterpolateSubmission = (display: string) => hasInterpolation(display)
 
 /**
@@ -327,7 +341,9 @@ export function useSubmission(opts: UseSubmissionOptions) {
       // The gateway owns the atomic redirect decision because it knows whether
       // the agent is in model generation, tool execution, or an older runtime.
       // Reuse the normal submit pipeline so the correction gets its user bubble
-      // and file-drop interpolation exactly once.
+      // and file-drop interpolation exactly once. text is already expanded by
+      // the caller; keep the compact label as display, matching the mainline
+      // submit path.
       send(item.text, true, item.display, value => value, { destination, queueItem: item.settle ? item : undefined, attachments: item.attachments })
     },
     [composerActions, gw, send]
@@ -477,18 +493,23 @@ export function useSubmission(opts: UseSubmissionOptions) {
             return
           }
 
+          // Re-expand from the pre-clearIn token snapshot: the edit may carry a
+          // paste label (or a fresh one from pasting into the queue editor),
+          // and tokensRef is already empty at this point.
+          const resolved = { ...item, text: prepareSubmission(item.text, submissionTokens).text }
+
           if (editedWhileBusy) {
             // 'interrupt' / 'steer' should reach the live turn instead of
             // silently going back to the queue.  handleBusyInput resolves
             // mode-specific behavior (interrupt-and-send, steer, or queue).
             if (control.mode === 'queue' && !gw.isCanonical) {
-              return composerActions.prependQueue(item, control.destination)
+              return composerActions.prependQueue(resolved, control.destination)
             }
 
-            return handleBusyInput(item, { fallbackToFront: true, control })
+            return handleBusyInput(resolved, { fallbackToFront: true, control })
           }
 
-          return sendQueued(item)
+          return sendQueued(resolved)
         })
       }
 

@@ -318,12 +318,24 @@ export function parseOscColor(data: string): string | undefined {
 // in xterm.js-based terminals like VS Code). tmux is allowlisted because it
 // accepts modifyOtherKeys and doesn't forward the kitty sequence to the outer
 // terminal.
-const EXTENDED_KEYS_TERMINALS = ['iTerm.app', 'kitty', 'WezTerm', 'ghostty', 'tmux', 'windows-terminal', 'vscode']
+const EXTENDED_KEYS_TERMINALS = ['iTerm.app', 'kitty', 'WezTerm', 'ghostty', 'tmux', 'windows-terminal', 'vscode', 'Tabby']
 
 /** True if this terminal correctly handles extended key reporting
- *  (Kitty keyboard protocol + xterm modifyOtherKeys). */
+ *  (Kitty keyboard protocol + xterm modifyOtherKeys).
+ *
+ *  Also returns true on WSL, native Windows, and Windows Terminal, where the
+ *  terminal is conhost or xterm.js based and supports both protocols. Without
+ *  this, terminals that don't set TERM_PROGRAM (like Tabby) never get extended
+ *  keys, and Ctrl+Enter/Shift+Enter arrive as undifferentiated bytes or not at
+ *  all. Do not infer this from SSH env vars: the remote client may be any
+ *  terminal and does not advertise extended-key support.
+ */
 export function supportsExtendedKeys(): boolean {
-  return EXTENDED_KEYS_TERMINALS.includes(env.terminal ?? '')
+  if (EXTENDED_KEYS_TERMINALS.includes(env.terminal ?? '')) return true
+  if (process.platform === 'win32') return true
+  if (process.env.WT_SESSION) return true
+  if (process.env.WSL_DISTRO_NAME) return true
+  return false
 }
 
 /** True when the Kitty keyboard protocol push (CSI >1u) must be skipped for
