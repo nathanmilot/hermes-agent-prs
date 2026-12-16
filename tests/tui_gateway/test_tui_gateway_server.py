@@ -7838,12 +7838,21 @@ def test_run_prompt_submit_requeues_foreign_completion(
         process_registry._completion_consumed.discard(event["session_id"])
 
 
-def test_run_prompt_submit_delivers_completion_observed_by_poll(monkeypatch, tmp_path):
+def test_run_prompt_submit_skips_turn_for_completion_observed_by_poll(monkeypatch, tmp_path):
+    """A completion this session already polled inline keeps its status row but opens no turn.
+
+    The agent has the exit status in its own transcript, so a delivery turn for it could only
+    produce a "stale notification" acknowledgement after legitimate output.
+    """
     import queue as _queue_mod
 
     from terminal_backends.process_registry import process_registry
 
     _configure_immediate_prompt_run(monkeypatch, tmp_path)
+    emitted = []
+    monkeypatch.setattr(
+        server, "_emit", lambda event, sid, payload=None: emitted.append((event, sid, payload))
+    )
     turns = []
     session = _session(
         session_key="session-a",
@@ -7868,9 +7877,8 @@ def test_run_prompt_submit_delivers_completion_observed_by_poll(monkeypatch, tmp
     try:
         server._run_prompt_submit("rid-a", "sid_a", session, "session-a-turn")
 
-        assert turns[0] == "session-a-turn"
-        assert len(turns) == 2
-        assert "proc_polled" in turns[1]
+        assert turns == ["session-a-turn"]
+        assert [a for a in emitted if a[0] == "status.update"]
         assert isolated_queue.empty()
     finally:
         server._sessions.pop("sid_a", None)

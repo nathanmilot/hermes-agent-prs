@@ -717,6 +717,12 @@ def _notif_handle_event(sid, session, evt, emitted, registry, fmt, deferred, com
         return True
     if evt_type == "completion" and registry.is_completion_consumed(evt.get("session_id", "")):
         return True
+    # A completion the session already observed inline via poll() keeps its row but opens no turn:
+    # the exit status and output tail are already in the agent's own transcript, so a delivery turn
+    # can only produce an acknowledgement of stale news. Same dedup the CLI drain has had since
+    # #10156 (_drain_should_skip), which the delivery surfaces applied to wait/log only.
+    observed_inline = evt_type == "completion" and bool(
+        getattr(registry, "was_observed_inline", lambda _sid: False)(evt.get("session_id", "")))
     text = fmt(evt)
     if not text:
         return True
@@ -737,7 +743,10 @@ def _notif_handle_event(sid, session, evt, emitted, registry, fmt, deferred, com
         # delivery. Subagent results are not process notifications and still land.
         return True
     if completions is not None and evt_type in _TURN_BATCH_TYPES:
-        completions.append((evt, text))
+        if not observed_inline:
+            completions.append((evt, text))
+        return True
+    if observed_inline:
         return True
     if not _notif_claim_turn(session):
         queue.put(evt)
