@@ -11,6 +11,7 @@ import itertools
 import os
 import re
 import shutil
+import subprocess
 import sys
 import textwrap
 import threading
@@ -378,6 +379,24 @@ def _rich_text_from_ansi(text: str) -> _RichText:
     return _RichText.from_ansi(text or "")
 
 
+def _leaf_markdown(text: str, width: int) -> _RichText | None:
+    """Render markdown through the ``leaf`` CLI; ``None`` when it is absent or fails."""
+    leaf = shutil.which("leaf")
+    if not leaf or not text.strip():
+        return None
+    try:
+        done = subprocess.run(
+            [leaf, "--inline", f"ansi:{max(20, width)}"],
+            input=text, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode or not done.stdout.strip():
+        return None
+    return _RichText.from_ansi(done.stdout)
+
+
 def _strip_markdown_syntax(text: str) -> str:
     """Best-effort markdown marker removal for plain-text display."""
     from cli import _rich_text_from_ansi
@@ -431,7 +450,7 @@ def _terminal_width_for_streaming() -> int:
     return max(20, _terminal_columns() - len(_STREAM_PAD) - 2)
 
 
-def _render_final_assistant_content(text: str, mode: str = "render"):
+def _render_final_assistant_content(text: str, mode: str = "render", renderer: str = "rich"):
     """Render final assistant content as markdown, stripped text, or raw text."""
     from cli import _preserve_windows_dot_segments_for_markdown, _rich_text_from_ansi, _strip_markdown_syntax, _terminal_columns, realign_markdown_tables
     from rich.markdown import Markdown
@@ -450,6 +469,10 @@ def _render_final_assistant_content(text: str, mode: str = "render"):
     plain = _rich_text_from_ansi(text or "").plain
     plain = _preserve_windows_dot_segments_for_markdown(plain)
     plain = realign_markdown_tables(plain, panel_width)
+    if str(renderer or "rich").strip().lower() == "leaf":
+        rendered = _leaf_markdown(plain, panel_width)
+        if rendered is not None:
+            return rendered
     return Markdown(plain)
 
 

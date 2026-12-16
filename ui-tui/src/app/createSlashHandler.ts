@@ -1,3 +1,4 @@
+import { hasAnsi } from '@hermes/shared/ansi'
 import type { SlashExecResponse } from '@hermes/shared/gateway-types'
 import { lookupSlashName, parseCommandDispatch, parseSlashCommand } from '@hermes/shared/slash'
 import { scoreSlashMenuItem } from '@hermes/shared/slash-score'
@@ -195,7 +196,9 @@ export function createSlashHandler(ctx: SlashHandlerContext): SlashHandler {
       if (d.type === 'exec' || d.type === 'plugin') {
         // The shared owner answers its slash.exec reads as `{type: 'exec'}`; they page like
         // main's bare `{output}` did. command.dispatch output keeps its system line.
-        return fromExec && d.output ? showOutput(d.output) : sys(d.output || '(no output)')
+        return fromExec && d.output
+          ? showOutput(d.output)
+          : d.output?.trim() ? sys(d.output) : undefined
       }
 
       if (d.type === 'alias') {
@@ -257,9 +260,16 @@ export function createSlashHandler(ctx: SlashHandlerContext): SlashHandler {
           return handleDispatch(r, true)
         }
 
-        const body = r?.output || `/${parsed.name}: no output`
+        const body = r?.output?.trim() ?? ''
 
-        showOutput(r?.warning ? `warning: ${r.warning}\n${body}` : body)
+        if (!body && !r?.warning) {
+          return
+        }
+
+        const text = r?.warning ? `warning: ${r.warning}\n${body}` : body
+        // ANSI output (e.g. /leaf-inline) is a rendered block, not a dump: the transcript's <Ansi>
+        // path keeps its colors intact, while the pager would flatten them.
+        hasAnsi(text) ? sys(text) : showOutput(text)
       })
       .catch((execErr: unknown) => {
         if (stale()) {

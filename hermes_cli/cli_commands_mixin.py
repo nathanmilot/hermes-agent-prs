@@ -211,7 +211,7 @@ def _print_side_result_panel(cli, *, header_lines, body, title_suffix, empty_not
     except Exception:
         label, _resp_color, _resp_text = "☤ Hermes", "#CD7F32", "#FFF8DC"
     rich_console.print(Panel(
-        _render_final_assistant_content(body, mode=cli.final_response_markdown),
+        _render_final_assistant_content(body, mode=cli.final_response_markdown, renderer=getattr(cli, "markdown_renderer", "rich")),
         title=f"[{_resp_color} bold]{label} {title_suffix}[/]", title_align="left",
         border_style=_resp_color, style=_resp_text, box=rich_box.HORIZONTALS, padding=(1, 4),
         width=cli._scrollback_box_width()))

@@ -120,6 +120,7 @@ def _run(cli: "HermesCLI", command: str) -> str:
     from rich.console import Console
 
     cli._harvested_seed = ""  # one-shot: a fresh run never re-sends a stale seed
+    cli._output_has_ansi = False  # one-shot: only the command that emitted SGR keeps it
     cmd = (command or "").strip()
     if not cmd:
         return ""
@@ -140,8 +141,11 @@ def _run(cli: "HermesCLI", command: str) -> str:
             cli_mod_any._cprint = old
     # Desktop chat bubbles render plain text, not ANSI. A command that emits Rich color (e.g. /journey
     # under the gateway's inherited COLORTERM) would leak raw escapes; strip at this single choke point.
+    # A command whose SGR *is* its output (e.g. /leaf-inline) opts out so the TUI's <Ansi> path draws it.
     from utils.text import strip_ansi
-    output = strip_ansi(buf.getvalue().rstrip())
+    output = buf.getvalue().rstrip()
+    if not getattr(cli, "_output_has_ansi", False):
+        output = strip_ansi(output)
     cli._harvested_seed, cli._pending_agent_seed = getattr(cli, "_pending_agent_seed", None) or "", None
     return output
 

@@ -179,6 +179,8 @@ class CLIInitMixin:
         self.timestamp_format = display.get("timestamp_format", "%H:%M")
         _frm = str(display.get("final_response_markdown", "strip")).strip().lower()
         self.final_response_markdown = _frm if _frm in {"render", "strip", "raw"} else "strip"
+        _mr = str(display.get("markdown_renderer", "rich")).strip().lower()
+        self.markdown_renderer = _mr if _mr in {"rich", "leaf"} else "rich"
 
         self._inline_diffs_enabled = display.get("inline_diffs", True)
         self._inline_images_mode = display.get("inline_images", "auto")

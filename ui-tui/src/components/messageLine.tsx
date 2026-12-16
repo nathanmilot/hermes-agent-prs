@@ -24,7 +24,7 @@ import { ToolTrail } from './thinking.js'
 import { TodoPanel } from './todoPanel.js'
 
 // Collapse threshold for long system messages (system prompt etc.)
-const SYSTEM_COLLAPSE_CHARS = 400
+export const SYSTEM_COLLAPSE_CHARS = 400
 
 // `display.timestamps` label — same HH:MM shape the classic CLI's default
 // `display.timestamp_format` ("%H:%M") produces on its message labels, so
@@ -84,8 +84,9 @@ export const MessageLine = memo(function MessageLine({
   // predecessor, never this block's own live content. See domain/blockLayout.
   const leadGap = hasLeadGap(prev, msg)
 
-  // Collapse toggle for long system messages
-  const systemIsLong = msg.role === 'system' && msg.text.length > SYSTEM_COLLAPSE_CHARS
+  // Collapse toggle for long system messages. ANSI-bearing rows are the exception: their escapes are
+  // the content (e.g. /leaf-inline's render), so they draw whole through the <Ansi> path below.
+  const systemIsLong = collapsesSystemMessage(msg.role, msg.text)
   const [systemOpen, setSystemOpen] = useState(false)
 
   if (msg.kind === 'trail' && msg.todos?.length) {
@@ -368,6 +369,10 @@ const messageStamp = (msg: Msg): null | string =>
 
 export const shouldShowResponseSeparator = (msg: Msg, showDetails: boolean): boolean =>
   msg.role === 'assistant' && showDetails && /\S/.test(msg.text)
+
+/** Long system rows collapse to a one-line preview, except rows whose escapes ARE the content. */
+export const collapsesSystemMessage = (role: string, text: string): boolean =>
+  role === 'system' && text.length > SYSTEM_COLLAPSE_CHARS && !hasAnsi(text)
 
 // A MoA reference block (msg.isMoaReference) is the user-facing
 // mixture-of-agents process the user opted into, not private model
