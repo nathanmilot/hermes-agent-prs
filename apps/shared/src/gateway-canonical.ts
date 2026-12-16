@@ -92,10 +92,14 @@ export function canonicalResult(method: string, value: any, request: Record<stri
     // Canonical snapshots contain stored conversation rows (`content`), not
     // the legacy TUI's display rows (`text`). Without this translation only
     // live events render, making reconnect depend on catching the final delta.
-    const stored = Array.isArray(value.messages) ? value.messages.map((row: any) =>
-      row && typeof row === 'object'
-        ? { ...row, text: rowText(row.content), name: row.tool_name }
-        : row) : value.messages
+    const stored = Array.isArray(value.messages) ? value.messages.map((row: any) => {
+      if (!row || typeof row !== 'object') { return row }
+      // A tool row's stored `content` is the raw, model-facing result. The renderer
+      // builds the trail line from `name`/`context` alone, so carrying it as `text`
+      // would put unredacted tool output in the resumed transcript.
+      if (row.role === 'tool') { return { ...row, name: row.tool_name } }
+      return { ...row, text: rowText(row.content), name: row.tool_name }
+    }) : value.messages
 
     // Renderers read `messages`: main's display projection when the owner sent it (compaction
     // handoffs stripped, /steer unwrapped, tool rows labelled), as the sidecar's resume did.
