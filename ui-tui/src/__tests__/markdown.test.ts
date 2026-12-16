@@ -1,4 +1,7 @@
 import { PassThrough } from 'stream'
+import { mkdtempSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 
 import { Box, Link, renderSync, Text } from '@hermes/ink'
 import { stripAnsi } from '@hermes/shared/ansi'
@@ -588,5 +591,48 @@ describe('body prose stays in the theme palette', () => {
     for (const text of ['- a bullet item', '1. a numbered item']) {
       expect(foregroundRuns(text)).toContain(INK)
     }
+  })
+
+  it('renders an inline {rgb:r,g,b} span in that exact color', () => {
+    expect(foregroundRuns('a {rgb:140,190,255}tinted{/} b')).toContain('#8cbeff')
+  })
+
+  it('drops the color tags from the rendered text', () => {
+    // Ink emits the frame twice through this harness (see renderAnsi), so assert
+    // the tags are gone rather than an exact length.
+    const out = renderPlain(React.createElement(Md, { t: DEFAULT_THEME, text: '{rgb:1,2,3}x{/}' })).join('\n').trim()
+    expect(out).toContain('x')
+    expect(out).not.toMatch(/rgb|\{\//)
+  })
+})
+
+describe('ansi-file blocks', () => {
+  const renderFile = (path: string): string => {
+    const savedLevel = chalk.level
+    chalk.level = 3
+
+    const out = renderAnsi(
+      React.createElement(Md, { t: DEFAULT_THEME, text: `\`\`\`ansi-file\n${path}\n\`\`\`` })
+    )
+
+    chalk.level = savedLevel
+
+    return out
+  }
+
+  it('renders the SGR stored in the file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ansi-'))
+    const path = join(dir, 'sample.ansi')
+
+    writeFileSync(path, `${ESC}[38;2;1;2;3mhi${ESC}[0m\n`)
+
+    const out = renderFile(path)
+
+    expect(out).toContain('38;2;1;2;3')
+    expect(stripAnsi(out)).toContain('hi')
+  })
+
+  it('refuses a path outside the cache roots', () => {
+    expect(stripAnsi(renderFile('/etc/passwd.ansi'))).toContain('ansi-file: refused')
   })
 })

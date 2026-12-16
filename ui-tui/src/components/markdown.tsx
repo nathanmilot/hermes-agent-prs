@@ -1,4 +1,8 @@
-import { Box, Link, stringWidth, Text } from '@hermes/ink'
+import { Ansi, Box, Link, stringWidth, Text } from '@hermes/ink'
+import { sanitizeAnsiForRender } from '@hermes/shared/ansi'
+import { readFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Fragment, memo, type ReactNode, useMemo } from 'react'
 
 import { ensureEmojiPresentation } from '../lib/emoji.js'
@@ -126,7 +130,8 @@ export const INLINE_RE = new RegExp(
     //                                MdInline dispatcher would treat them as
     //                                bare URLs and render them as autolinks.
     `(?<!\\$)\\$([^\\s$](?:[^$\\n]*?[^\\s$])?)\\$(?!\\$)`, // 17   inline math $...$
-    `\\\\\\(([^\\n]+?)\\\\\\)` // 18   inline math \(...\)
+    `\\\\\\(([^\\n]+?)\\\\\\)`, // 18   inline math \(...\)
+    `\\{(rgb:[0-9]{1,3},[0-9]{1,3},[0-9]{1,3})\\}(.+?)\\{/\\}` // 19,20 inline color
   ].join('|'),
   'g'
 )
@@ -161,6 +166,32 @@ const autolinkUrl = (raw: string) =>
 // terminal that ignores OSC 8 leaves nothing behind at all. `mailto:` is the
 // one scheme whose useful text is the address, not the URL.
 const urlAsText = (url: string) => (url.startsWith('mailto:') ? url.replace(/^mailto:/, '') : url)
+
+const ansiFileRoots = () => [
+  resolve(process.env.HERMES_HOME?.trim() || join(homedir(), '.hermes'), 'cache'),
+  resolve(tmpdir())
+]
+const ANSI_FILE_MAX = 400_000
+
+const isWithinRoot = (path: string, root: string) => {
+  const rel = relative(root, path)
+
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+}
+
+const readAnsiFile = (target: string) => {
+  const path = resolve(target)
+
+  if (!path.endsWith('.ansi') || !ansiFileRoots().some(root => isWithinRoot(path, root))) {
+    return `ansi-file: refused ${target}`
+  }
+
+  try {
+    return readFileSync(path, 'utf8').slice(0, ANSI_FILE_MAX)
+  } catch {
+    return `ansi-file: cannot read ${target}`
+  }
+}
 
 // An authored markdown label may stand in for the URL, because the OSC 8
 // wrapper below keeps the target reachable by click. A blank label
@@ -643,6 +674,20 @@ function MdInline({ color, t, text }: { color?: string; t: Theme; text: string }
           {renderMath(texToUnicode(m[17] ?? m[18]!))}
         </Text>
       )
+    } else if (m[19]) {
+      const hex =
+        '#' +
+        m[19]
+          .slice(4)
+          .split(',')
+          .map(v => Math.min(255, Number(v) || 0).toString(16).padStart(2, '0'))
+          .join('')
+
+      parts.push(
+        <Text color={hex} key={parts.length}>
+          {m[20]!}
+        </Text>
+      )
     }
 
     last = i + m[0].length
@@ -793,6 +838,18 @@ function MdImpl({ cols, compact, t, text }: MdProps) {
         if (['md', 'markdown'].includes(lang)) {
           start('paragraph')
           nodes.push(<Md cols={cols} compact={compact} key={key} t={t} text={block.join('\n')} />)
+
+          continue
+        }
+
+        if (lang === 'ansi-file') {
+          start('code')
+
+          nodes.push(
+            <Box flexDirection="column" key={key}>
+              <Ansi>{sanitizeAnsiForRender(readAnsiFile(block.join('\n').trim()))}</Ansi>
+            </Box>
+          )
 
           continue
         }
