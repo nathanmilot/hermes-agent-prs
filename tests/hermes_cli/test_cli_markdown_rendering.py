@@ -1,4 +1,5 @@
 from io import StringIO
+import shutil
 
 from rich.console import Console
 from rich.markdown import Markdown
@@ -102,3 +103,26 @@ def test_strip_mode_still_strips_boundary_underscore_emphasis():
 
     output = _render_to_text(renderable)
     assert "say hi and bold now" in output
+
+
+def _install_fake_leaf(tmp_path, monkeypatch):
+    """Stand-in leaf that records the inline spec and emits its own ANSI body."""
+    script = tmp_path / "leaf"
+    script.write_text('#!/bin/sh\ncat > /dev/null\nprintf "spec:%s\\n\\033[31mLEAF BODY\\033[0m\\n" "$2"\n')
+    script.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda cmd: str(script) if cmd == "leaf" else None)
+
+
+def test_leaf_renderer_returns_leaf_output(tmp_path, monkeypatch):
+    _install_fake_leaf(tmp_path, monkeypatch)
+
+    output = _render_to_text(_render_final_assistant_content("# Title", renderer="leaf"))
+
+    assert "LEAF BODY" in output
+    assert "spec:ansi:" in output
+
+
+def test_leaf_renderer_falls_back_to_rich_without_leaf(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda cmd: None)
+
+    assert isinstance(_render_final_assistant_content("# Title", renderer="leaf"), Markdown)

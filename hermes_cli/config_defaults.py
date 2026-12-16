@@ -847,6 +847,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "timestamps": False,      # message timestamps (CLI labels, TUI rows, desktop transcript)
         "timestamp_format": "%H:%M",  # strftime format, e.g. "%b-%d %H:%M"
         "final_response_markdown": "strip",  # render | strip | raw
+        "markdown_renderer": "rich",  # "render" mode engine: rich | leaf (the leaf CLI; falls back to rich)
         # Preserve recent classic-CLI output across Ctrl+L, /redraw and resize clears; disable if an
         # emulator misbehaves with replayed scrollback.
         "persistent_output": True,

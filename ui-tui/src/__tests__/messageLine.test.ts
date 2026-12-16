@@ -1,6 +1,28 @@
 import { describe, expect, it } from 'vitest'
 
-import { shouldShowResponseSeparator, shouldShowThinkingTrail } from '../components/messageLine.js'
+import {
+  collapsesSystemMessage,
+  shouldShowResponseSeparator,
+  shouldShowThinkingTrail,
+  SYSTEM_COLLAPSE_CHARS
+} from '../components/messageLine.js'
+
+describe('collapsesSystemMessage', () => {
+  const long = 'x'.repeat(SYSTEM_COLLAPSE_CHARS + 1)
+
+  it('collapses a long plain system message', () => {
+    expect(collapsesSystemMessage('system', long)).toBe(true)
+  })
+
+  it('draws a long ANSI system message whole', () => {
+    expect(collapsesSystemMessage('system', `\x1b[38;2;120;210;170m${long}\x1b[0m`)).toBe(false)
+  })
+
+  it('never collapses short rows or non-system roles', () => {
+    expect(collapsesSystemMessage('system', 'short')).toBe(false)
+    expect(collapsesSystemMessage('assistant', long)).toBe(false)
+  })
+})
 
 describe('shouldShowResponseSeparator', () => {
   it('separates assistant response text from visible details', () => {

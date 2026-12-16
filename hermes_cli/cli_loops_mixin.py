@@ -4,6 +4,11 @@ Mixin on ``HermesCLI``; cli.py symbols are imported lazily inside methods (impor
 from __future__ import annotations
 
 import logging
+import os
+import shlex
+import shutil
+import subprocess
+import sys
 import threading
 import time
 
@@ -35,6 +40,39 @@ class GoalReminder(str):
 def _fresh_start() -> str:
     """Banner line printed after /clear — resolved at call time so the active language applies."""
     return f"  {t('cli.session.fresh_start')}\n"
+
+
+def _pager_has_terminal() -> bool:
+    """True when stdout is a terminal the pager can take over (not a pipe, not the TUI worker)."""
+    return bool(sys.stdout.isatty())
+
+
+def _tmux_popup_argv(leaf: str, path: str) -> list[str] | None:
+    """tmux popup that draws over the TUI; None outside tmux (a popup is a client overlay)."""
+    if not os.environ.get("TMUX") or not shutil.which("tmux"):
+        return None
+    return ["tmux", "display-popup", "-E", "-w", "90%", "-h", "90%", "-T", " leaf ",
+            shlex.join([leaf, path])]
+
+
+def _leaf_inline_width() -> int:
+    """Render width for /leaf-inline: the TUI message body when the pane is a tmux pane, else the terminal's.
+
+    The TUI worker has no tty, so the pane's width is the only truthful source; ``transcriptBodyWidth``
+    gives a system row ``cols - gutter(3) - reserve(4)``, which is what the <Ansi> row wraps at.
+    """
+    pane = os.environ.get("TMUX_PANE")
+    tmux = shutil.which("tmux")
+    if pane and tmux:
+        try:
+            done = subprocess.run([tmux, "display-message", "-p", "-t", pane, "#{pane_width}"],
+                                  capture_output=True, text=True, timeout=5, check=False)
+            cols = int(done.stdout.strip())
+            if cols > 20:
+                return cols - 7
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    return max(20, int(os.environ.get("COLUMNS") or shutil.get_terminal_size((100, 24)).columns) - 4)
 
 
 def _preview(payload: str) -> str:
@@ -122,6 +160,86 @@ class CLILoopsMixin:
         from cli import _DIM, _RST, _cprint
         self._force_full_redraw()
         _cprint(f"  {_DIM}{t('cli.display.ui_redrawn')}{_RST}")
+
+    def _leaf_target(self, cmd_original: str):
+        """Path for the leaf commands: the argument, or the last response written out; None when neither."""
+        import tempfile
+        from pathlib import Path
+
+        from cli import _DIM, _RST, _cprint
+
+        arg = (cmd_original or "").partition(" ")[2].strip()
+        if arg:
+            target = Path(arg).expanduser()
+            if not target.is_file():
+                _cprint(f"  {_DIM}No such file: {arg}{_RST}")
+                return None
+            return target
+        body = self._last_assistant_response_text()
+        if not body.strip():
+            _cprint(f"  {_DIM}No response to show yet{_RST}")
+            return None
+        # Overwritten each run: leaf reads it while it runs, so nothing deletes it mid-view.
+        target = Path(tempfile.gettempdir()) / "hermes-leaf.md"
+        target.write_text(body, encoding="utf-8")
+        return target
+
+    def _cmd_leaf(self, cmd_original: str):
+        """Open a markdown file, or the last assistant response, in the leaf pager."""
+        from cli import _DIM, _RST, _cprint
+
+        leaf = shutil.which("leaf")
+        if not leaf:
+            _cprint(f"  {_DIM}leaf is not on PATH{_RST}")
+            return
+        target = self._leaf_target(cmd_original)
+        if target is None:
+            return
+
+        if _pager_has_terminal():
+            # health: allow HX006 -- the pager is interactive; a timeout would close the view mid-read
+            subprocess.call([leaf, str(target)])
+            if getattr(self, "_app", None) is not None:
+                self._app.invalidate()
+            return
+        argv = _tmux_popup_argv(leaf, str(target))
+        if argv is None:
+            _cprint(f"  {_DIM}/leaf needs a terminal or tmux: run it in the classic CLI or inside tmux{_RST}")
+            return
+        # Detached: the popup outlives this turn and the slash worker's 45s reply deadline.
+        previous = getattr(self, "_leaf_popup", None)
+        if previous is not None and previous.poll() is not None:
+            previous.wait()
+        self._leaf_popup = subprocess.Popen(
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+
+    def _cmd_leaf_inline(self, cmd_original: str):
+        """Print a markdown file, or the last response, as leaf-rendered text in the transcript."""
+        from cli import _DIM, _RST, _cprint
+
+        leaf = shutil.which("leaf")
+        if not leaf:
+            _cprint(f"  {_DIM}leaf is not on PATH{_RST}")
+            return
+        target = self._leaf_target(cmd_original)
+        if target is None:
+            return
+        width = _leaf_inline_width()
+        try:
+            done = subprocess.run(
+                [leaf, "--inline", f"ansi:{width}", str(target)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            _cprint(f"  {_DIM}leaf failed to render {target.name}{_RST}")
+            return
+        if done.returncode or not done.stdout.strip():
+            _cprint(f"  {_DIM}leaf produced no output for {target.name}{_RST}")
+            return
+        # The TUI strips slash output's escapes at the worker; this command's SGR *is* the output.
+        self._output_has_ansi = True
+        _cprint(done.stdout.rstrip("\n"))
 
     def _cmd_clear(self, cmd_original: str):
         from cli import ChatConsole, _build_compact_banner, _clear_output_history, _cprint, get_tool_definitions

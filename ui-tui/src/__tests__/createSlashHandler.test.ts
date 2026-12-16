@@ -870,6 +870,19 @@ describe('createSlashHandler', () => {
     expect(ctx.transcript.sys).not.toHaveBeenCalledWith('too late')
   })
 
+  it('prints ANSI command output inline instead of sending it to the pager', async () => {
+    const ansi = '\x1b[38;2;120;210;170mHEAD\x1b[0m\n' + 'x'.repeat(400)
+    const ctx = buildCtx()
+    ctx.gateway.gw.request.mockResolvedValue({ output: ansi })
+
+    expect(createSlashHandler(ctx)('/leaf-inline')).toBe(true)
+
+    await vi.waitFor(() => {
+      expect(ctx.transcript.sys).toHaveBeenCalledWith(ansi)
+    })
+    expect(ctx.transcript.page).not.toHaveBeenCalled()
+  })
+
   it('dispatches command.dispatch with typed alias', async () => {
     const ctx = buildCtx({
       gateway: {
