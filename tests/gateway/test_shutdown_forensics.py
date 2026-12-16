@@ -179,3 +179,34 @@ class TestParseSystemdDuration:
 # ---------------------------------------------------------------------------
 # check_systemd_timing_alignment
 # ---------------------------------------------------------------------------
+
+class TestSystemdTimeoutStopScopes:
+    """A scope that never loaded the unit answers with systemd's DEFAULT; it must not win."""
+
+    def test_not_found_scope_falls_through_to_loaded_scope(self, monkeypatch):
+        import subprocess
+
+        scopes = []
+
+        def fake_run(cmd, **kwargs):
+            user = "--user" in cmd
+            scopes.append(user)
+            out = ("LoadState=not-found\nTimeoutStopUSec=1min 30s\n" if user
+                   else "LoadState=loaded\nTimeoutStopUSec=3min 30s\n")
+            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+        monkeypatch.setattr(sf.subprocess, "run", fake_run)
+        assert sf._systemd_timeout_stop_us("hermes-gateway.service") == 210 * 1_000_000
+        assert scopes == [True, False]  # user scope skipped, system scope answered
+
+
+class TestCheckSystemdTimingAlignment:
+
+    def test_returns_none_when_unit_undeterminable(self, monkeypatch):
+        monkeypatch.setenv("INVOCATION_ID", "abc")
+        # /proc/self/cgroup likely doesn't end in .service for the test runner
+        result = sf.check_systemd_timing_alignment(180.0)
+        # Either None (we couldn't find a unit) or a dict with mismatch info
+        # for whatever unit pytest IS in.  Both are valid; we just ensure
+        # the function doesn't raise.
+        assert result is None or isinstance(result, dict)
