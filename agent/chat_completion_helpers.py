@@ -1612,6 +1612,9 @@ def build_assistant_message(agent, assistant_message, finish_reason: str) -> dic
     msg = stamp_message_timestamp({"role": "assistant",
         "content": _assistant_content_for_storage(agent, assistant_message), "reasoning": reasoning_text,
         "finish_reason": finish_reason})
+    total_tokens = getattr(agent, "_last_api_total_tokens", None)
+    if isinstance(total_tokens, int) and total_tokens > 0:
+        msg["token_count"] = total_tokens
 
     raw_reasoning_content = getattr(assistant_message, "reasoning_content", None)
     if raw_reasoning_content is None:

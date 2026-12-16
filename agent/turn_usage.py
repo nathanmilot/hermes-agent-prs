@@ -238,6 +238,9 @@ def record_response_usage(
     # The parent's CURRENT prompt size for headroom math (delegate summary budgets): the
     # aggregator's own prompt, never the MoA-folded total (advisor prompts are not in this context).
     agent._last_prompt_size_tokens = int(context_prompt_tokens or aggregator_usage.prompt_tokens or 0)
+    # Persist the per-call total so build_assistant_message stamps token_count on
+    # each assistant row (otherwise state.db messages.token_count stays NULL).
+    agent._last_api_total_tokens = total_tokens
 
     # Persist only provider-confirmed context lengths, not probe tiers.
     if getattr(compressor, "_context_probed", False):
