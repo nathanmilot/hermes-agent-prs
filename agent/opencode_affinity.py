@@ -29,6 +29,12 @@ import uuid
 from typing import Any, Optional
 
 OPENCODE_SESSION_HEADER = "x-opencode-session"
+# Console Go rejects a request with no ``x-opencode-session`` outright (400 ``MissingSessionID``),
+# so the header is never dropped for an OpenCode target. Calls that resolve no conversation scope
+# (see :func:`opencode_session_headers`) reuse the last key this process resolved, then this
+# placeholder — opaque and process-stable, which is all the relay requires.
+UNSCOPED_SESSION_KEY = "hermes-unscoped"
+_LAST_SESSION_KEY: str = ""
 COMMANDCODE_SESSION_HEADER = "CommandCode-Session-Id"
 _COMMANDCODE_PROVIDERS = frozenset({
     "commandcode",
@@ -105,18 +111,21 @@ def opencode_session_headers(
 ) -> dict[str, str]:
     """Return ``{"x-opencode-session": <key>}`` for OpenCode targets, else ``{}``.
 
-    OpenCode targets always get a key: when no conversation/session key resolves, an
-    ephemeral ``oneshot-<hex>`` value is generated (OpenCode Go rejects requests without
-    the header, #105841)."""
+    The key is never empty for an OpenCode target: aux calls that run OUTSIDE a turn — the
+    ``/goal`` judge, cron and kanban judges, all of which run after the turn facade has reset the
+    contextvar — resolve no scope and previously sent no header at all, which Console Go rejects
+    with a 400 (#105841). Those reuse the last key this process resolved, so the call still lands
+    on its conversation's warm backend; a process that has never resolved one sends the
+    process-stable placeholder.
+    """
     if not is_opencode_target(provider, base_url):
         return {}
+    global _LAST_SESSION_KEY
     key = resolve_affinity_key(session_id)
-    if not key:
-        # Stateless one-shot requests (commit messages, summaries, standalone prompts outside
-        # a session) lack an ambient conversation or session id. OpenCode Go strictly requires
-        # x-opencode-session on every request (HTTP 400 MissingSessionID if absent, #105841)
-        # so generate an ephemeral session id fallback.
-        key = f"oneshot-{uuid.uuid4().hex[:16]}"
+    if key:
+        _LAST_SESSION_KEY = key
+    else:
+        key = _LAST_SESSION_KEY or UNSCOPED_SESSION_KEY
     return {OPENCODE_SESSION_HEADER: key}
 
 
