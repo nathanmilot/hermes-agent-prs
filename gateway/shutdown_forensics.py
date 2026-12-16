@@ -236,14 +236,22 @@ def _systemd_timeout_stop_us(unit_name: str) -> Optional[int]:
     for flag in (["--user"], []):
         try:
             result = subprocess.run(
-                ["systemctl", *flag, "show", unit_name, "--property=TimeoutStopUSec"],
+                ["systemctl", *flag, "show", unit_name,
+                 "--property=TimeoutStopUSec", "--property=LoadState"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2.0,
                 check=False,
             )
         except (subprocess.TimeoutExpired, OSError):
             continue
+        lines = list(result.stdout.splitlines()) if result.returncode == 0 else []
+        # A scope that has never loaded the unit still answers, exit code 0, with systemd's built-in
+        # DEFAULTS (LoadState=not-found, TimeoutStopUSec=1min 30s). Reading those as the unit's own
+        # value reports the default for a perfectly current unit — the system scope is where the real
+        # one lives — so skip the scope and let the next one answer.
+        if "LoadState=not-found" in [line.strip() for line in lines]:
+            continue
         # Output: "TimeoutStopUSec=1min 30s" or "TimeoutStopUSec=90000000"
-        for line in result.stdout.splitlines() if result.returncode == 0 else ():
+        for line in lines:
             if line.startswith("TimeoutStopUSec="):
                 value = line.split("=", 1)[1].strip()
                 timeout_us = int(value) if value.isdigit() else parse_systemd_duration_to_us(value)

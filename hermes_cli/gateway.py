@@ -1131,18 +1131,28 @@ def _hermes_home_from_systemd_unit_file(system: bool = False) -> str | None:
 
 
 def _sync_hermes_home_from_systemd_unit(system: bool) -> None:
-    """Adopt a system-scope unit's ``HERMES_HOME``: under ``sudo`` it is stripped and HOME=/root, so
-    get_hermes_home() would pick the wrong profile for runtime-status/PID reads."""
+    """Adopt a system-scope unit's ``HERMES_HOME``/``HOME``: under ``sudo`` both are stripped and
+    HOME=/root, so get_hermes_home() would pick the wrong profile for runtime-status/PID reads."""
     if not system:
         return
+    # Resolve the unit ONCE, before adopting anything: the values adopted below change the service name
+    # _profile_suffix() derives (with HOME=/root the platform default is /root/.hermes, so the unit's own
+    # home hashes to hermes-gateway-3b9712e6), and a second lookup would miss the file read here.
+    unit_path = get_systemd_unit_path(system=system)
     # On-disk unit first; ``systemctl show`` for units that only exist in the manager.
-    unit_home = (_hermes_home_from_systemd_unit_file(system=True) or "").strip()
+    unit_home = (_unit_environment_value(unit_path, "HERMES_HOME") or "").strip()
     if not unit_home:
         env_line = _systemctl_show(("Environment",), system=True).get("Environment", "")
         unit_home = _parse_kv_pairs(env_line.split()).get("HERMES_HOME", "").strip()
     if unit_home:
         gateway_service_owner.note_adopted_system_home(unit_home)  # reads the home it replaces
         os.environ["HERMES_HOME"] = unit_home
+
+    # HOME as well, or the hashed name above sticks: the restart wait then polls a unit that does not
+    # exist and reports a false "did not become active" while the real one is up.
+    unit_home_dir = (_unit_environment_value(unit_path, "HOME") or "").strip()
+    if unit_home_dir and os.environ.get("HOME", "").strip() != unit_home_dir:
+        os.environ["HOME"] = unit_home_dir
 
 
 def _read_systemd_unit_properties(
@@ -2824,7 +2834,10 @@ def _build_wsl_interop_paths(path_entries: list[str]) -> list[str]:
     candidates: list[str] = []
     for executable in ("powershell.exe", "cmd.exe", "explorer.exe", "wsl.exe"):
         resolved = shutil.which(executable)
-        if resolved:
+        # Only when the file really is *executable*: a foreign or stubbed PATH entry resolves other
+        # binaries, and baking its dir into a unit that outlives the invoking shell is exactly the
+        # caller-dependent PATH this function exists to avoid.
+        if resolved and Path(resolved).name.lower() == executable:
             candidates.append(str(Path(resolved).parent))
     candidates += [
         entry
@@ -3107,6 +3120,13 @@ def _strip_optional_systemd_directives(text: str) -> str:
     return "\n".join(filtered)
 
 
+def _normalize_systemd_path_environment(text: str) -> str:
+    """Ignore the PATH payload in ``Environment=`` lines: the generated PATH is captured from the
+    invoking shell (WSL interop appends every Windows path), so it must not flag a correct unit."""
+    import re
+    return re.sub(r'(Environment="?PATH=)([^"]*)("?)$', r"\1__HERMES_PATH__\3", text, flags=re.MULTILINE)
+
+
 def _normalize_launchd_plist_for_comparison(text: str) -> str:
     """Normalize plist text for staleness checks. The Hermes-owned PATH prefix (venv/node bin dirs and
     the pm-managed Node) is deterministic and IS compared; only the invoking shell's PATH tail is
@@ -3126,8 +3146,10 @@ def systemd_unit_is_current(system: bool = False) -> bool:
         return False  # an installed account it cannot read or resolve here is not confirmed current
     installed = unit_path.read_text(encoding="utf-8-sig")
     expected = generate_systemd_unit(system=system, run_as_user=account[0] if account else None)
-    # Ignore directives older systemd drops (RestartMaxDelaySec, RestartSteps) to avoid a perpetual "outdated" flag.
-    norm = lambda text: _normalize_service_definition(_strip_optional_systemd_directives(text))
+    # Ignore directives older systemd drops (RestartMaxDelaySec, RestartSteps) and the shell-captured
+    # PATH payload, to avoid a perpetual "outdated" flag.
+    norm = lambda text: _normalize_service_definition(
+        _normalize_systemd_path_environment(_strip_optional_systemd_directives(text)))
     return norm(installed) == norm(expected)
 
 
