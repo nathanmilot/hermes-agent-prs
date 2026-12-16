@@ -161,3 +161,38 @@ def test_stateless_oneshot_still_sends_an_opencode_session_header(out_of_turn):
 
     assert opencode_session_headers("opencode-go", None, session_id=None).get("x-opencode-session")
     assert opencode_session_headers("openrouter", "https://openrouter.ai/api/v1", session_id=None) == {}
+
+
+def test_iteration_summary_call_carries_the_session_header():
+    """The chat/anthropic summary builders hand-build kwargs; the header must still ride along."""
+    from agent import chat_completion_helpers as cch
+
+    agent = _agent("opencode-go", "glm-5", "https://opencode.ai/zen/go/v1")
+    seen = {}
+
+    def _callback(request):
+        seen.update(request)
+        return None
+
+    cch._managed_summary_call(agent, "req-1", {"model": "glm-5", "messages": _MSGS}, _callback, retry_count=0)
+    assert seen["extra_headers"]["x-opencode-session"] == "sess-affinity-1"
+
+    other = _agent("openrouter", "anthropic/claude-sonnet-4.6", "https://openrouter.ai/api/v1")
+    seen.clear()
+    cch._managed_summary_call(other, "req-2", {"model": "x", "messages": _MSGS}, _callback, retry_count=0)
+    assert "extra_headers" not in seen
+
+
+def test_out_of_turn_calls_never_drop_the_header(monkeypatch):
+    """The /goal judge runs after the turn facade reset the contextvars; Console Go 400s on a
+    missing header, so an unresolvable scope falls back instead of dropping it."""
+    from agent import opencode_affinity as oa
+
+    monkeypatch.setattr(oa, "_LAST_SESSION_KEY", "")
+    assert oa.opencode_session_headers("opencode-go", "https://opencode.ai/zen/go/v1") == {
+        "x-opencode-session": oa.UNSCOPED_SESSION_KEY,
+    }
+    # Once a turn has resolved the conversation key, out-of-turn calls reuse it.
+    assert oa.opencode_session_headers("opencode-go", None, "sess-1") == {"x-opencode-session": "sess-1"}
+    assert oa.opencode_session_headers("opencode-go", None) == {"x-opencode-session": "sess-1"}
+    assert oa.opencode_session_headers("openrouter", "https://openrouter.ai/api/v1") == {}
