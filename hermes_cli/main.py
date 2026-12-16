@@ -1130,6 +1130,8 @@ def _resolve_session_by_name_or_id(name_or_id: str) -> Optional[str]:
         if not resolved_id and name_or_id.startswith("local-"):
             # The TUI epilogue prints a canonical session's unique 22-char prefix.
             resolved_id = store.sessions.resolve_id(name_or_id)
+        if not resolved_id:
+            resolved_id = _resolve_session_fuzzy(db, name_or_id)
         if resolved_id:
             # Project forward through compression chain so resumes land on
             # the live tip instead of a dead compressed parent.
@@ -1138,6 +1140,39 @@ def _resolve_session_by_name_or_id(name_or_id: str) -> Optional[str]:
             except Exception:
                 pass
         return resolved_id
+    return None
+
+
+def _resolve_session_fuzzy(db, name: str) -> Optional[str]:
+    """Fallback for -c/--resume title resolution: tolerate truncated
+    (trailing ellipsis), case, and slightly mistyped titles.
+    Stage 1: substring match. Stage 2: difflib typo tolerance.
+    Single candidate -> resume it (with a notice); several -> list them.
+    """
+    import difflib
+
+    base = name.rstrip("\u2026").rstrip(".").strip()
+    if len(base) < 4:
+        return None
+    rows = db.list_sessions_rich(limit=-1, order_by_last_active=True)
+    titles = [t for r in rows if (t := (r.get("title") or "").strip()) and t != name]
+    if not titles:
+        return None
+    lowered = {t.lower(): t for t in titles}
+    subs = [t for t in titles if base.lower() in t.lower()]
+    fuzzy = [
+        lowered[m]
+        for m in difflib.get_close_matches(base.lower(), list(lowered), n=4, cutoff=0.6)
+    ]
+    candidates = subs if subs else fuzzy
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        print(f"Resuming closest match: '{candidates[0]}'")
+        return db.resolve_session_by_title(candidates[0])
+    print(f"No exact match for '{name}'. Did you mean one of these?")
+    for c in candidates[:4]:
+        print(f"  {c}")
     return None
 
 
