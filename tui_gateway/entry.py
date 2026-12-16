@@ -7,6 +7,7 @@ import hermes_bootstrap
 
 hermes_bootstrap.harden_import_path()
 
+import faulthandler
 import json
 import logging
 import signal
@@ -318,6 +319,34 @@ def _claim_launch_home():
     return home
 
 
+_faulthandler_file = None
+
+
+def _enable_faulthandler() -> None:
+    """Dump all-thread Python stacks to a file on SIGSEGV/SIGABRT.
+
+    The TUI gateway child has been dying with interpreter-level null
+    derefs (dmesg: fault at addr 0/8/13, no Python trace anywhere).
+    stderr is drained into the UI feed (in-memory), so the PYTHONFAULTHANDLER
+    env var would lose the dump on crash; an explicit file survives.
+    Mirrors gateway/run.py's setup (#70344).
+    """
+    global _faulthandler_file
+    try:
+        _fh_dir = os.path.dirname(_CRASH_LOG)
+        os.makedirs(_fh_dir, exist_ok=True)
+        # Keep the file object alive: faulthandler.enable writes through its fd,
+        # and a garbage-collected local file would close the descriptor.
+        _faulthandler_file = open(
+            os.path.join(_fh_dir, "tui_gateway_faulthandler.log"),
+            "a",
+            encoding="utf-8",
+        )
+        faulthandler.enable(file=_faulthandler_file, all_threads=True)
+    except Exception:
+        logger.debug("faulthandler enable failed", exc_info=True)
+
+
 def main():
     home = _claim_launch_home()
     if home is None:
@@ -338,6 +367,7 @@ def _serve():
     except Exception:
         logger.warning("TUI message injector did not install", exc_info=True)
     _close_rpc_stdin_on_exec()
+    _enable_faulthandler()
     _install_sidecar_publisher()
     from hermes_cli.observability.shared_metrics_process import begin_process
 
