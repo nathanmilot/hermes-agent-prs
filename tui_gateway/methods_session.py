@@ -1851,6 +1851,17 @@ def _try_get_session(db, key: str) -> dict:
     return {}
 
 
+def _a2a_status_lines() -> list[str]:
+    """This session's A2A listener port, when the bridge ran in this process."""
+    try:
+        from tui_gateway.a2a_bridge import status_line
+
+        line = status_line()
+    except Exception:
+        return []
+    return [line] if line else []
+
+
 @_session_method("session.status")
 def _(rid, params: dict, session: dict) -> dict:
     from hermes_cli.status_report import build_status_fields, status_lines, status_sections
@@ -1872,7 +1883,8 @@ def _(rid, params: dict, session: dict) -> dict:
     lines = [
         "Hermes TUI Status", "", *status_lines(fields, "session_id", "path"),
         *([f"Project: {project['name']}"] if project else []),
-        *status_lines(fields, "title", "model", "created", "last_activity", "tokens", "agent_running"), *sections]
+        *status_lines(fields, "title", "model", "created", "last_activity", "tokens", "agent_running"),
+        *sections, *_a2a_status_lines()]
     return _ok(rid, {"output": "\n".join(lines)})
 
 

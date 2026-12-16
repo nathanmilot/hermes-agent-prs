@@ -379,6 +379,21 @@ def _serve():
     server._ensure_skin_watcher()
 
     # Warm the /model picker's provider-models cache in this idle window (fire-and-forget).
+    # A2A bridge: make this TUI session an A2A peer. Inbound tasks land in
+    # the active session (same prompt.submit path the UI uses). Best-effort:
+    # no server when the a2a plugin isn't loaded or the port is taken.
+    try:
+        from tui_gateway.a2a_bridge import start as _start_a2a_bridge
+
+        _start_a2a_bridge()
+    except Exception:
+        logger.debug("A2A bridge not started", exc_info=True)
+
+    # Warm the /model picker's provider-models cache off-thread during this
+    # idle window (gateway.ready sent, user about to type). Mirrors the classic
+    # CLI run() loop — the stdio TUI otherwise never prewarms, so the first
+    # /model open blocks on serial /v1/models fetches. Fire-and-forget,
+    # guarded once-per-process, fully exception-isolated.
     try:
         from hermes_cli.model_switch_providers import prewarm_picker_cache_async
         prewarm_picker_cache_async()
