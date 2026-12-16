@@ -582,7 +582,11 @@ def _dispatch_plugin(rid, params, session, name, arg):
     with contextlib.suppress(Exception):
         if (output := _dispatch_plugin_in_profile_scope(
                 name, arg, session, params.get("session_id", ""), _str_arg(params, "profile") or None)) is not None:
-            return _ok(rid, {"type": "plugin", "output": output})
+            # Dispatch-shaped dicts hand a prompt to the agent (TUI renders
+            # "send"/"skill"/"prefill" as real messages, not popups).
+            if isinstance(output, dict) and output.get("type") in ("send", "skill", "prefill"):
+                return _ok(rid, output)
+            return _ok(rid, {"type": "plugin", "output": str(output or "")})
     return None
 
 
@@ -1099,6 +1103,12 @@ def _(rid, params: dict) -> dict:
         try:
             plugin_output = _dispatch_plugin_in_profile_scope(base, arg, session, params.get("session_id", ""))
             if plugin_output is not None:
+                # Plugin handlers may return a dispatch-shaped dict (e.g.
+                # {"type": "send", "message": ...}) to hand a prompt to the
+                # agent — the TUI renders those as real messages instead of
+                # a popup. String results keep the pager path.
+                if isinstance(plugin_output, dict) and plugin_output.get("type") in ("send", "skill", "prefill"):
+                    return _ok(rid, plugin_output)
                 return _ok(rid, {"output": plugin_output or "(no output)"})
         except Exception as e:
             return _ok(rid, {"output": f"Plugin command error: {e}"})
