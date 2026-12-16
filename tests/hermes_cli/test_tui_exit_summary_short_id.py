@@ -81,3 +81,13 @@ def test_branch_child_epilogue_counts_the_branched_conversation(home, capsys):
     out = capsys.readouterr().out
     assert f'--resume {child[:22]}' in out
     assert 'Tokens:         360 (in 300, out 60' in out
+
+
+def test_resume_resolves_a_partial_title(home):
+    from hermes_cli.main import _resolve_session_by_name_or_id
+    from persistence_assembly import open_persistence, profile_scope
+    from tests.fixtures.storage_seed import seed_session
+    sid = '20261216_120000_abc123'
+    with open_persistence(profile_scope(home=home)) as store:
+        seed_session(store, sid, 'cli', title='Fix gateway reconnect timeout')
+    assert _resolve_session_by_name_or_id('gateway reconnect') == sid
