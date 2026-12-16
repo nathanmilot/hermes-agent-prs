@@ -1246,6 +1246,16 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         """True once wait/log/kill/acked poll consumed it; keyed by the full id, never a short prefix."""
         return session_id in self._completion_consumed
 
+    def was_observed_inline(self, session_id: str) -> bool:
+        """Whether the session already read this exited process's status inline via poll().
+
+        Not consumption (``is_completion_consumed``): a status check never suppresses an
+        autonomous delivery turn (test_poll_observed_does_not_suppress_gateway_watcher). A
+        *delivery* surface may still use it to skip the turn for a completion the agent
+        already has in its own transcript, while keeping the user-visible status row.
+        """
+        return session_id in self._poll_observed
+
     def is_session_waiting(self, session_id: str) -> bool:
         """Whether a goal loop (``hermes_cli.goals`` wait barrier) should stay parked on
         this session: still running AND, with ``watch_patterns``, none matched yet (a
