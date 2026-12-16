@@ -275,6 +275,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # non-positive poll) warn and fall back to defaults. See agent/turn_liveness.py.
         "turn_liveness": {"timeout_s": 600.0, "poll_s": 15.0},
     },
+
+    "gepa": {
+        # Enable GEPA-based optimization of agent guidance text
+        # (system prompt conciseness, skill index format, etc.).
+        # When false, all automated GEPA optimization is skipped.
+        "enabled": True,
+    },
+
     "terminal": {
         "backend": "local",
         "modal_mode": "auto",
